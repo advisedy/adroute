@@ -84,6 +84,7 @@ func (a *HTTPApp) stateJSON() map[string]any {
 			"compatibility":      true,
 			"adapterDirectory":   true,
 			"clients":            true,
+			"webUpdate":          a.opts.Updater != nil,
 		},
 	}
 	a.requestMu.Lock()

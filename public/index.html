@@ -43,7 +43,7 @@
         <button class="nav-item" type="button" data-tab="setup"><svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m7 0h5"/></svg>客户端接入</button>
       </nav>
       <div class="sidebar-note"><span class="local-badge"><span class="status-dot"></span> 本地工作空间</span><p>你的模型，统一的调用入口。</p><code>adroute/组名/模型名称</code></div>
-      <div class="sidebar-bottom"><span id="app-version">AdRoute</span><button id="logout-button" class="text-button" type="button">退出</button></div>
+      <div class="sidebar-bottom"><span id="app-version">AdRoute</span><button id="update-open" class="text-button" type="button" hidden>检查更新</button><button id="logout-button" class="text-button" type="button">退出</button></div>
     </aside>
 
     <div class="workspace">
@@ -192,6 +192,12 @@
       </main>
     </div>
   </div>
+
+  <dialog id="update-dialog" class="dialog" aria-labelledby="update-title">
+    <div class="dialog-heading"><div><p class="eyebrow">ADROUTE</p><h2 id="update-title">版本更新</h2></div><button class="icon-button" type="button" data-close-dialog="update-dialog" aria-label="关闭版本更新">×</button></div>
+    <div class="dialog-body"><p id="update-message" role="status" aria-live="polite"></p><p class="field-help">仅检查 GitHub 正式版本。下载和校验期间可继续使用，安装时本地代理会短暂重启。</p></div>
+    <div class="dialog-footer end"><button class="button secondary" type="button" data-close-dialog="update-dialog">关闭</button><button id="update-check" class="button secondary" type="button">检查更新</button><button id="update-install" class="button primary" type="button" hidden>安装并重启</button></div>
+  </dialog>
 
   <dialog id="model-dialog" class="dialog wide-dialog" aria-labelledby="model-dialog-title">
     <form id="model-form">

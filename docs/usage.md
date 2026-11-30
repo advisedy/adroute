@@ -45,20 +45,20 @@ irm https://raw.githubusercontent.com/advisedy/adroute/main/install-online.ps1 |
 
 `ADROUTE_INSTALL_PROXY` 会被传给下载的版本安装器（也接受 `-Proxy` 参数）。只想先拿到可执行文件时，按下一节手动下载并安装。
 
-### 一键安装指定版本 v0.1.1（无需 Go）
+### 一键安装指定版本 v0.1.2（无需 Go）
 
-从 [GitHub Releases](https://github.com/advisedy/adroute/releases/tag/v0.1.1) 安装预编译版本，支持 Linux / WSL、Windows 的 amd64 和 arm64。安装器自动选择架构，下载二进制并核对 SHA-256，无须管理员权限、Go 或 Node.js。
+从 [GitHub Releases](https://github.com/advisedy/adroute/releases/tag/v0.1.2) 安装预编译版本，支持 Linux / WSL、Windows 的 amd64 和 arm64。安装器自动选择架构，下载二进制并核对 SHA-256，无须管理员权限、Go 或 Node.js。
 
 Linux / WSL（需要 curl、Bash 和 sha256sum）：
 
 ```bash
-curl -fsSL https://github.com/advisedy/adroute/releases/download/v0.1.1/install-release.sh -o /tmp/adroute-install.sh && bash /tmp/adroute-install.sh --configure-path
+curl -fsSL https://github.com/advisedy/adroute/releases/download/v0.1.2/install-release.sh -o /tmp/adroute-install.sh && bash /tmp/adroute-install.sh --configure-path
 ```
 
 Windows PowerShell：
 
 ```powershell
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $installer = Join-Path $env:TEMP 'adroute-install.ps1'; Invoke-WebRequest -UseBasicParsing https://github.com/advisedy/adroute/releases/download/v0.1.1/install-release.ps1 -OutFile $installer; if (-not $?) { throw 'Download failed' }; powershell -NoProfile -ExecutionPolicy Bypass -File $installer
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $installer = Join-Path $env:TEMP 'adroute-install.ps1'; Invoke-WebRequest -UseBasicParsing https://github.com/advisedy/adroute/releases/download/v0.1.2/install-release.ps1 -OutFile $installer; if (-not $?) { throw 'Download failed' }; powershell -NoProfile -ExecutionPolicy Bypass -File $installer
 ```
 
 安装后重新打开终端，运行 `adroute start`。Linux 默认安装到 `~/.local/bin` 并配置 Bash/Zsh PATH；Windows 默认安装到 `%LOCALAPPDATA%\Programs\AdRoute` 并加入用户 PATH。更新前先运行 `adroute stop`，再重跑安装命令；脚本不会自动停止或启动服务。使用 `--no-modify-path`（Linux）或 `-NoModifyPath`（Windows）可禁止修改 PATH；使用 `--prefix` 或 `-InstallDir` 可指定目录。
@@ -160,6 +160,12 @@ ADROUTE_HOME="$HOME/.config/adroute-dev" adroute start --port 3002
 
 AdRoute 只接受当前 version 6 配置，不会读取旧 `auth.json`、旧 `providers.json` 或迁移旧格式。若启动提示配置不支持，请先停止服务，将报错提到的配置文件**自行备份到安全位置**，再重新配置；备份也包含凭据。不要覆盖损坏文件。
 
+## 网页更新
+
+从 v0.1.2 起，打开 AdRoute 管理网页后，可在左下角版本号旁点「检查更新」。找到新版本后，点「更新到 v…」确认。只检查此项目在 GitHub 上的正式 Release，不会自动安装或降级。
+
+后台下载和校验期间本地代理仍可使用。校验通过后服务会短暂中断，更新助手替换当前可执行文件，在原端口重启并检查健康；启动失败时尝试恢复旧程序。前台运行的进程更新后会以后台服务重启。此流程不修改模型配置、令牌、客户端接入或默认端口。安装目录必须可写，并且更新过程需要能连接 GitHub Releases；遇到系统权限限制或下载失败时，继续使用命令行安装方式。旧版 v0.1.1 没有此按钮，需要先用安装器升级一次。
+
 ## 网页与路由
 
 1. 打开 `adroute start` 输出的管理链接；页面顶部显示本地 Base URL 与本地代理密钥（默认遮蔽，可显式显示或复制）。
@@ -199,14 +205,14 @@ AdRoute 只接受当前 version 6 配置，不会读取旧 `auth.json`、旧 `pr
 
 `adroute stop` 或 `adroute codex restore` 会逐项恢复仍与 AdRoute 写入值一致的字段，尽量保留之后的用户编辑；不会直接用整份旧备份覆盖新配置。原始备份保存在私有数据目录中。
 
-## 客户端接入（Codex / OpenCode）
+## 客户端接入（Codex、OpenCode / OpenChamber）
 
-“客户端接入”页只列出本版本支持的两个客户端，每个一行：
+“客户端接入”页有两个开关，OpenCode 与 OpenChamber 共用一行：
 
 - **Codex**：打开开关会备份并合并 `CODEX_HOME/config.toml`（写入 `adroute/default`、模型目录和 provider），关闭开关会恢复仍由 AdRoute 管理的字段并保留你后来修改的内容。网页关闭后，`adroute start` 不会再把 Codex 自动打开；重新打开开关或删除 `ADROUTE_HOME/clients.json` 可恢复自动接入。
-- **OpenCode**：打开开关会把当前对外开放的模型写入既有 OpenCode 配置的 `providers.adroute.models`，关闭开关会清空该模型映射并保留 provider、端点与凭据。每个模型同时写入 `low / medium / high / xhigh / max` 五档推理菜单（与 Codex 目录共用同一份档位表），OpenCode 选中的档位会作为 `reasoning.effort` 透传给上游；这是通用默认值，不是上游能力保证，选到上游不认的档位会报错，届时编辑该条目的 `variants` 即可。OpenCode 必须已有兼容 Responses 的 `providers.adroute` 设置；缺失或不兼容时会报错，不会猜配置或创建新配置。`package` 接受 `aisdk:@ai-sdk/openai`、`@opencode/ai/providers/openai`、`@opencode/ai/providers/openai/responses`、`@opencode/ai/providers/openai-compatible/responses`（都会请求 `/v1/responses`）；Chat Completions 包会被拒绝，因为 adroute 不提供该协议。`opencode.json` 与 `opencode.jsonc` 同时存在时，写入已声明 `providers.adroute` 的那一个；两份都声明时写 `opencode.jsonc`，因为 OpenCode 最后加载它。
+- **OpenCode / OpenChamber**：两者与 AdRoute 在同一台电脑、同一账号下使用默认 OpenCode V2 配置时，打开开关会创建 AdRoute Responses 服务商，配置本地代理地址、代理凭据引用和已开放的模型，无需预建配置或手填 Key。Windows 默认使用 `%USERPROFILE%\.config\opencode`。返回客户端选择 AdRoute 模型；列表未更新就重启客户端。关掉只移除仍与 AdRoute 写入内容一致的服务商及其私有代理凭据文件，不动其它服务商。已有手动配置的兼容 `providers.adroute` 保留原地址、协议和凭据，仍只同步模型；遇到不兼容的同名服务商或自定义配置覆盖时不会强行改写。
 
-每行右侧的“刷新接入”会用当前模型目录重写该客户端的 AdRoute 部分，仅在已接入时可用——未接入的客户端会拒绝刷新，避免刷新变相打开开关；顶部“刷新全部接入”只刷新已打开的客户端。页面还会显示配置路径与“已接入 / 未接入 / 需要刷新”，配置被外部改动时状态变为需要刷新。接入操作只改配置文件，不启动或重载客户端；保存模型或切换开放状态不会自动写外部文件。详见 [OpenCode 同步说明](opencode-sync.md)。
+每行右侧的“刷新接入”会用当前模型目录重写该客户端的 AdRoute 部分，仅在已接入时可用——未接入的客户端会拒绝刷新，避免刷新变相打开开关；顶部“刷新全部接入”只刷新已打开的客户端。页面还会显示配置路径与“已接入 / 未接入 / 需要刷新”，配置被外部改动时状态变为需要刷新。接入操作在本机更新配置和所需的私有文件，不启动或重载客户端；保存模型或切换开放状态不会自动写外部文件。详见 [OpenCode 同步说明](opencode-sync.md)。
 
 ## Responses 兼容包与诊断
 

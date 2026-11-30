@@ -49,7 +49,7 @@ HTTP 层提供直接面向组/模型的管理 API 和 Responses 合同。管理�
 
 ## 生产边界与平台限制
 
-- 当前发布支持 **Linux/WSL**；进程锁和安全文件操作依赖 POSIX 行为，不宣称原生 Windows/macOS 支持。
+- 支持 **Linux/WSL 和原生 Windows**；进程锁和安全文件操作由 `internal/platform` 提供。不宣称 macOS 支持。
 - 只接受当前 version 6 配置，不迁移旧配置。不得让新二进制覆盖无法识别的配置。
 - Codex 与 OpenCode 配置更新采用合作式锁、复核及原子替换；不保证与任意不合作编辑器之间的原子 CAS。最终替换窗口内避免外部并发编辑。
 - `package.json`、`package-lock.json` 和 Node 脚本仅供 Playwright/官方 Codex 开发验收；没有 npm runtime dependencies，也没有 npm launcher。
@@ -60,9 +60,8 @@ HTTP 层提供直接面向组/模型的管理 API 和 Responses 合同。管理�
 
 明确限制（不是隐藏的等价承诺）：
 
-- 只支持 Linux/WSL；没有跨平台的 Windows/macOS 守护进程/文件安全实现。
 - 不迁移旧配置或旧 Codex 恢复日志，也不支持旧路由别名、旧模型 ID 或旧供应商/Key 结构。
 - Codex 客户端配置接入/恢复按官方 CLI 0.156.0 的配置形态设计；其他版本不承诺兼容。没有订阅/设备登录链路。
-- OpenCode 同步要求现存且结构兼容的 V2 Responses `providers.adroute`；不会猜测、创建或重启用户配置/服务。
+- OpenCode / OpenChamber 开关可在默认位置创建托管的 V2 Responses 服务商；只同步模型的接口仍要求现有的兼容服务商。两者都不会重启客户端。
 - Responses 兼容包只处理明确绑定的 v1/v2/v3 已声明流形态；Chat Completions 转换、未观测协议异常、真实服务端全量行为不在保证范围。
 - 不对任意外部编辑器提供最后写入竞争窗口的原子 compare-and-swap；遇到可检测变化时关闭写入并保留备份。

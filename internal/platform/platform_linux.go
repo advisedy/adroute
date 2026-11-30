@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 func OpenFile(path string, flag int, mode os.FileMode) (*os.File, error) {
@@ -59,3 +61,8 @@ func SyncDir(path string) error {
 func PrivateFile(path string, info os.FileInfo) bool { return info.Mode().Perm()&0077 == 0 }
 func ChmodFile(f *os.File, mode os.FileMode) error   { return f.Chmod(mode) }
 func Chmod(path string, mode os.FileMode) error      { return os.Chmod(path, mode) }
+
+// PublishNewFile installs a staged file without replacing an existing target.
+func PublishNewFile(staged, path string) error {
+	return unix.Renameat2(unix.AT_FDCWD, staged, unix.AT_FDCWD, path, unix.RENAME_NOREPLACE)
+}

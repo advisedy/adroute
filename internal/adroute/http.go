@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const ServiceVersion = "0.1.1"
+var ServiceVersion = "0.1.2"
 
 type HTTPOptions struct {
 	Store                      *Store
@@ -29,6 +29,7 @@ type HTTPOptions struct {
 	PromptRoot                 string
 	PromptTemplate             []byte
 	Shutdown                   func()
+	Updater                    WebUpdater
 	Log                        func(map[string]any)
 	// Env is the environment used to locate client configuration. It defaults
 	// to the process environment; tests may inject an isolated one.
@@ -247,7 +248,7 @@ func (a *HTTPApp) proxyRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *HTTPApp) api(w http.ResponseWriter, r *http.Request) {
-	if a.managementAPI(w, r) {
+	if a.updateAPI(w, r) || a.managementAPI(w, r) {
 		return
 	}
 	a.fail(w, appError("管理接口不存在。", 404, "NOT_FOUND"))

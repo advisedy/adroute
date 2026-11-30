@@ -35,3 +35,12 @@ func TestWindowsSyncRejectsDotSegmentsWithEitherSeparator(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowsOpenChamberPrefersUserProfileOverGitBashHome(t *testing.T) {
+	a, path := blankOpenChamber(t)
+	a.opts.Env["HOME"] = "/c/Users/foreign-home"
+	toggleOpenChamber(t, a, true)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("provider was not written under USERPROFILE: %v", err)
+	}
+}

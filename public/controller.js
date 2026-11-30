@@ -7,6 +7,7 @@
   const GROUP_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
   let token = '', epoch = 0, state = null, tab = 'models', setup = null, clients = null;
+  let updateTarget = '', updateBusy = false, updateMonitor = false;
   let editingModel = null, filterGroup = '', deleting = null, nameTouched = false, formVersion = 0, discoverVersion = 0;
   let editingParams = null, paramsVersion = 0;
   let loadingState = false, toastTimer;
@@ -44,7 +45,7 @@
     aggregates: ['聚合', '把多个模型串成故障转移链；某个成员不可用时自动换下一个。'],
     requests: ['请求记录', '查看最近的路由结果，不保存对话正文。'],
     compatibility: ['兼容修复', '每个已保存模型条目独立绑定修复包，不继承组或其他模型设置。'],
-    setup: ['客户端接入', '一键开关 Codex 与 OpenCode 的 AdRoute 接入。'],
+    setup: ['客户端接入', '一键接入 Codex 或 OpenCode / OpenChamber。'],
   };
   const compatibility = window.createCompatibilityController({ api, getState: () => state, applyState, showTab });
 
@@ -96,6 +97,7 @@
     closeTestDetail();
     closeNote();
     epoch++;
+    updateTarget = ''; updateBusy = updateMonitor = false;
     compatibility.reset();
     for (const controller of controllers) controller.abort();
     controllers.clear();
@@ -239,6 +241,12 @@
     notice('global-error', backendReady() ? (availabilityReady() ? '' : '当前后台不支持模型开放状态，请先重启 adroute。') : BACKEND_UPDATE);
     text('connection-status', backendReady() ? '● 已连接 · 本机服务' : '● 已连接 · 后台待重启');
     text('app-version', `AdRoute ${value.version}`);
+    $('update-open').hidden = !value.capabilities?.webUpdate;
+    try {
+      if (sessionStorage.getItem(SESSION + ':updated') === value.version) {
+        sessionStorage.removeItem(SESSION + ':updated'); toast(`已更新至 v${value.version}。`);
+      }
+    } catch { /* optional notice */ }
     // Drop stale quick-test results whose upstream target changed elsewhere.
     for (const [id, record] of [...testResults]) {
       const model = state.models.find(item => item.id === id);
@@ -1955,6 +1963,100 @@
       applyState(value);
       toast('模型已删除，对应对外 ID 会明确报错。');
     }, current, `delete:${target}`);
+  });
+
+  function showUpdate(result) {
+    const phase = result.phase;
+    updateTarget = phase === 'available' ? result.latest : '';
+    text('update-open', updateTarget ? '有新版本' : '检查更新');
+    $('update-install').hidden = !updateTarget;
+    text('update-install', updateTarget ? `更新到 v${updateTarget}` : '安装并重启');
+    $('update-check').disabled = updateBusy;
+    $('update-install').disabled = updateBusy;
+    const messages = {
+      idle: `当前版本：v${result.current}`,
+      current: `v${result.current} 已是最新正式版。`,
+      available: `当前 v${result.current}，可更新到 v${result.latest}。`,
+      checking: '正在检查 GitHub 正式版本…',
+      downloading: `正在下载并校验 v${result.latest}，代理仍可使用。`,
+      restarting: '校验通过，正在重启本地服务…',
+      done: `已更新至 v${result.current}。`,
+    };
+    text('update-message', messages[phase] || result.message || '无法确认更新状态。');
+  }
+
+  async function checkForUpdate() {
+    if (updateBusy || !state?.capabilities?.webUpdate) return;
+    const started = epoch;
+    updateBusy = true; showUpdate({ phase: 'checking' });
+    let result;
+    try {
+      result = await api('/api/update/check', { method: 'POST', timeoutMs: 16000 });
+    } catch (error) {
+      if (error instanceof StaleRequest || started !== epoch) return;
+      result = { phase: 'error', message: error.message };
+    } finally { if (started === epoch) updateBusy = false; }
+    if (started === epoch) showUpdate(result);
+  }
+
+  async function watchUpdate(expected) {
+    if (updateMonitor) return;
+    const started = epoch;
+    updateMonitor = updateBusy = true;
+    let result;
+    const deadline = Date.now() + 240000;
+    try {
+      while (Date.now() < deadline && started === epoch) {
+        try {
+          const status = await api('/api/update', { timeoutMs: 3500 });
+          if (status.current === expected && status.phase === 'done') {
+            showUpdate(status);
+            try { sessionStorage.setItem(SESSION + ':updated', expected); } catch { /* optional notice after reload */ }
+            window.location.reload();
+            return;
+          }
+          if (status.phase === 'error' || status.phase === 'rolled_back' || status.phase === 'done') { result = status; break; }
+          if (status.phase === 'downloading' || status.phase === 'restarting') showUpdate(status);
+        } catch (error) {
+          if (error instanceof StaleRequest || started !== epoch) return;
+          text('update-message', '正在等待本地服务重新连接…');
+        }
+        await new Promise(resolve => setTimeout(resolve, 850));
+      }
+    } finally { if (started === epoch) updateMonitor = updateBusy = false; }
+    if (started === epoch) showUpdate(result || { phase: 'error', message: '尚未确认更新结果；请刷新页面或查看 adroute status。' });
+  }
+
+  $('update-open').addEventListener('click', async () => {
+    $('update-dialog').showModal();
+    if (updateBusy) return;
+    const started = epoch;
+    try {
+      const result = await api('/api/update', { timeoutMs: 4000 });
+      if (started !== epoch) return;
+      if (result.phase === 'downloading' || result.phase === 'restarting') {
+        showUpdate(result); void watchUpdate(result.latest);
+      } else if (result.phase === 'idle') {
+        void checkForUpdate();
+      } else { showUpdate(result); }
+    } catch (error) {
+      if (!(error instanceof StaleRequest) && started === epoch) showUpdate({ phase: 'error', message: error.message });
+    }
+  });
+  $('update-check').addEventListener('click', checkForUpdate);
+  $('update-install').addEventListener('click', async () => {
+    const target = updateTarget, started = epoch;
+    if (!target || updateBusy) return;
+    updateBusy = true;
+    showUpdate({ phase: 'downloading', latest: target });
+    try {
+      await api('/api/update/install', { method: 'POST', body: { version: target } });
+      if (started === epoch) void watchUpdate(target);
+    } catch (error) {
+      if (!(error instanceof StaleRequest) && started === epoch) {
+        updateBusy = false; showUpdate({ phase: 'error', message: error.message });
+      }
+    }
   });
 
   $('catalog-retry').addEventListener('click', () => {

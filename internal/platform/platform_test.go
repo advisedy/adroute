@@ -147,3 +147,28 @@ func TestMetadataDetectsRewriteWithRestoredModificationTime(t *testing.T) {
 		t.Fatal("same-size rewrite with restored modification time went undetected")
 	}
 }
+
+func TestPublishNewFileDoesNotReplaceExistingTarget(t *testing.T) {
+	dir := t.TempDir()
+	target, staged := filepath.Join(dir, "target"), filepath.Join(dir, "staged")
+	for path, content := range map[string]string{target: "external", staged: "staged"} {
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := PublishNewFile(staged, target); !os.IsExist(err) {
+		t.Fatalf("existing target should reject publication: %v", err)
+	}
+	if raw, err := os.ReadFile(target); err != nil || string(raw) != "external" {
+		t.Fatalf("existing target modified: %q %v", raw, err)
+	}
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	if err := PublishNewFile(staged, target); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(target); err != nil || string(raw) != "staged" {
+		t.Fatalf("new target not published: %q %v", raw, err)
+	}
+}

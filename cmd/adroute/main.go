@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-const version = a.ServiceVersion
+var version = a.ServiceVersion
 
 var requestedExitCode int
 
@@ -104,8 +104,11 @@ func run(args []string) error {
 	}
 	switch args[0] {
 	case "internal":
-		if len(args) > 1 && args[1] == "serve" {
+		if len(args) == 2 && args[1] == "serve" {
 			return serve()
+		}
+		if len(args) == 2 && args[1] == "apply-update" {
+			return applyWebUpdate()
 		}
 		return fmt.Errorf("未知内部命令")
 	case "start", "restart":
@@ -550,7 +553,8 @@ func runService(port int, id string) (*runningService, error) {
 		ln.Close()
 		return nil, fmt.Errorf("repair prompt template unavailable")
 	}
-	app, e := a.NewHTTPApp(a.HTTPOptions{Store: store, Port: actual, InstanceID: id, Assets: root.EmbeddedFiles(), PromptRoot: homePath(), PromptTemplate: promptTemplate, Shutdown: func() { go shutdown() }, Log: func(v map[string]any) { b, _ := json.Marshal(v); fmt.Fprintln(os.Stderr, string(b)) }})
+	updater := newWebUpdater(actual, id, officialReleases())
+	app, e := a.NewHTTPApp(a.HTTPOptions{Store: store, Updater: updater, Port: actual, InstanceID: id, Assets: root.EmbeddedFiles(), PromptRoot: homePath(), PromptTemplate: promptTemplate, Shutdown: func() { go shutdown() }, Log: func(v map[string]any) { b, _ := json.Marshal(v); fmt.Fprintln(os.Stderr, string(b)) }})
 	if e != nil {
 		_ = ln.Close()
 		return nil, e
@@ -663,7 +667,11 @@ func waitForeground(s started, sig chan os.Signal) error {
 		fmt.Println("Codex 已自动接入：" + s.Codex.ConfigPath)
 	}
 	fmt.Println("正在前台运行，按 Ctrl+C 停止并恢复 Codex 配置。管理链接和 API Key 含本地访问凭据，请勿分享。")
-	<-sig
+	select {
+	case <-s.Service.done:
+		return nil // An authenticated shutdown (including update) preserves client configuration.
+	case <-sig:
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	_ = s.Service.server.Shutdown(ctx)
 	cancel()

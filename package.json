@@ -1,6 +1,6 @@
 {
   "name": "adroute-acceptance-dev",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Development-only Playwright tests for the built AdRoute Go binary",
   "type": "module",

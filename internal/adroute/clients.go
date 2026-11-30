@@ -166,31 +166,76 @@ func (a *HTTPApp) codexConfigDrifted(doc *tomlDocument) bool {
 // openCodeClient locates the OpenCode config and compares its adroute model map
 // with the current catalog. It only reads files.
 func (a *HTTPApp) openCodeClient() ClientState {
-	c := ClientState{ID: ClientOpenCode, Name: "OpenCode"}
-	path, err := locateOpenCode(OpenCodeSyncOptions{Env: a.opts.Env})
+	c := ClientState{ID: ClientOpenCode, Name: "OpenCode / OpenChamber"}
+	receiptPath, keyPath := a.openCodeConnectionPaths()
+	receipt, err := readOpenCodeReceipt(receiptPath)
+	if err != nil {
+		c.Detail = openCodeDetail(err)
+		return c
+	}
+	path, err := locateOpenCodeTarget(OpenCodeSyncOptions{Env: a.opts.Env}, true)
+	if receipt != nil && (err != nil || !sameOpenCodePath(receipt.Path, path)) {
+		c.ConfigPath, c.Enabled, c.Available, c.Stale = receipt.Path, true, true, true
+		c.Detail = "当前配置路径已变化；可关闭开关以撤销原来的接入。"
+		return c
+	}
 	if err != nil {
 		c.Detail = openCodeDetail(err)
 		return c
 	}
 	c.ConfigPath = path
+	root, err := readOpenCodeDocument(path)
+	if err != nil {
+		c.Detail = openCodeDetail(err)
+		return c
+	}
 	c.Available = true
-	file, err := readSyncFile(path)
-	if err != nil {
-		c.Detail = "OpenCode 配置无法安全读取。"
-		return c
-	}
-	root, err := parseJSONC(file.bytes)
-	if err != nil {
-		c.Detail = "OpenCode 配置不是有效 JSON/JSONC。"
-		return c
-	}
-	providers := root.props["providers"]
 	var provider *jsoncNode
-	if providers != nil && providers.props != nil {
-		provider = providers.props["adroute"]
+	if root != nil {
+		if providers := root.props["providers"]; hasLegacyOpenCodeProvider(root) || (providers != nil && providers.props == nil) {
+			c.Detail = openCodeDetail(openCodeConflict())
+			c.Available = false
+			return c
+		}
+		provider = openCodeProvider(root)
 	}
-	if provider == nil || provider.props == nil {
-		c.Detail = "尚未配置 providers.adroute，请先按文档添加 Responses provider。"
+	if receipt != nil && provider != nil {
+		c.Enabled = true
+		if !receipt.owns(provider) {
+			c.Stale = true
+			c.Detail = openCodeDetail(openCodeConflict())
+			return c
+		}
+		models, _, modelErr := modelSnapshot(a.catalogModels())
+		want, wantErr := a.managedOpenCodeProvider(keyPath, models)
+		key, keyErr := readSyncFile(keyPath)
+		c.Stale = modelErr != nil || wantErr != nil || keyErr != nil || string(key.bytes) != a.opts.Store.TokenPair().ProxyToken || !sameJSON(provider.value, want)
+		if c.Stale {
+			c.Detail = "接入配置与当前地址、凭据或模型目录不一致，刷新可更新。"
+		} else if modelNode := provider.props["models"]; modelNode != nil && len(modelNode.props) == 0 {
+			c.Detail = "已配置接入，暂无对外开放的模型。开放模型后点刷新。"
+		} else {
+			c.Detail = "已写入接入配置。请在 OpenCode / OpenChamber 中选择 AdRoute 模型；未显示时重开客户端。"
+		}
+		return c
+	}
+	if managedOpenCodeReference(provider) {
+		c.Detail = openCodeDetail(openCodeConflict())
+		c.Available = false
+		return c
+	}
+	if provider == nil {
+		if receipt != nil {
+			c.Enabled, c.Stale = true, true
+			c.Detail = "接入配置已不存在，刷新可重新写入，关闭可清理旧接入。"
+			return c
+		}
+		c.Detail = "打开开关即可写入 Responses 服务商和当前开放的模型。"
+		return c
+	}
+	if provider.props == nil {
+		c.Detail = openCodeDetail(openCodeConflict())
+		c.Available = false
 		return c
 	}
 	models := provider.props["models"]
@@ -236,7 +281,7 @@ func openCodeDetail(err error) string {
 		case "OPENCODE_CONFIG_AMBIGUOUS":
 			return "同时存在 opencode.json 和 opencode.jsonc，但两份都没有 providers.adroute；请先在其中一个里配置 provider。"
 		case "OPENCODE_CONFIG_PATH":
-			return "OpenCode 配置路径被环境变量覆盖，无法自动定位。"
+			return "无法自动定位 OpenCode 配置（可能使用了自定义路径）。请在 OpenChamber 内手动配置。"
 		case "OPENCODE_PROVIDER_INCOMPATIBLE":
 			return "providers.adroute 的 package、settings.baseURL 或凭据不兼容 Responses 协议。adroute 只支持 Responses，package 可用 @opencode/ai/providers/openai、@opencode/ai/providers/openai/responses 或 aisdk:@ai-sdk/openai。"
 		default:
@@ -281,12 +326,7 @@ func (a *HTTPApp) setClient(id string, enabled bool) error {
 		}
 		return setClientPreference(home, id, enabled)
 	case ClientOpenCode:
-		models := []SyncModel{}
-		if enabled {
-			models = a.catalogModels()
-		}
-		_, err := SyncOpenCode(OpenCodeSyncOptions{Models: models, Env: a.opts.Env})
-		return err
+		return a.setOpenCodeConnection(enabled)
 	}
 	return appError("未知客户端。", 404, "CLIENT_NOT_FOUND")
 }
@@ -305,8 +345,7 @@ func (a *HTTPApp) refreshClient(id string) error {
 		if !a.openCodeClient().Enabled {
 			return appError("OpenCode 尚未接入，请先打开开关。", 409, "CLIENT_NOT_ENABLED")
 		}
-		_, err := SyncOpenCode(OpenCodeSyncOptions{Models: a.catalogModels(), Env: a.opts.Env})
-		return err
+		return a.setOpenCodeConnection(true)
 	}
 	return appError("未知客户端。", 404, "CLIENT_NOT_FOUND")
 }

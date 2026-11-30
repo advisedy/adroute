@@ -14,6 +14,9 @@ func OpenFile(path string, flag int, mode os.FileMode) (*os.File, error) {
 		access |= windows.GENERIC_WRITE
 	} else if flag&os.O_WRONLY != 0 {
 		access = windows.GENERIC_WRITE
+		if flag&os.O_APPEND != 0 {
+			access = windows.FILE_APPEND_DATA | windows.FILE_READ_ATTRIBUTES | windows.SYNCHRONIZE
+		}
 	}
 	disposition := uint32(windows.OPEN_EXISTING)
 	if flag&os.O_CREATE != 0 {
@@ -180,4 +183,17 @@ func setPrivateACL(f *os.File) error {
 		return err
 	}
 	return windows.SetSecurityInfo(windows.Handle(f.Fd()), windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
+}
+
+// PublishNewFile installs a staged file without replacing an existing target.
+func PublishNewFile(staged, path string) error {
+	from, err := windows.UTF16PtrFromString(staged)
+	if err != nil {
+		return err
+	}
+	to, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	return windows.MoveFileEx(from, to, windows.MOVEFILE_WRITE_THROUGH)
 }

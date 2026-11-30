@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { expect } from '@playwright/test';
 import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { goBrowserFixture, goSavedModel, openRowActions } from './go-fixture.js';
 
 const modelRow = (page, name) => page.locator('.model-row').filter({ hasText: name });
@@ -412,4 +414,46 @@ test('built Go binary: late state refresh cannot overwrite a newer saved edit', 
   await expect(page.locator('.model-row')).toHaveCount(1);
   assert.equal((await f.state()).models[0].name, 'race-renamed');
   assert.equal(model.id, (await f.state()).models[0].id);
+});
+
+test('built Go binary: the OpenChamber switch sets up and removes a provider from a fresh home', { timeout: 60000 }, async t => {
+  const f = await goBrowserFixture(t);
+  await goSavedModel(f, { name: 'openchamber-model' });
+  const path = join(f.temp, 'xdg', 'opencode', 'opencode.json');
+  await f.login();
+  await f.page.locator('nav [data-tab="setup"]').click();
+  const row = f.page.locator('.client-row[data-client-id="opencode"]');
+  const toggle = row.getByRole('switch', { name: /OpenChamber/ });
+  await expect(toggle).toBeEnabled();
+  await assert.rejects(readFile(path), { code: 'ENOENT' });
+  await toggle.click();
+  await expect(row.locator('.client-state')).toHaveText('已接入');
+  const config = JSON.parse(await readFile(path, 'utf8'));
+  assert.equal(config.providers.adroute.package, 'aisdk:@ai-sdk/openai');
+  assert.equal(config.providers.adroute.settings.baseURL, `${f.url}/v1`);
+  assert.ok(config.providers.adroute.models['adroute/work/openchamber-model']);
+  f.page.once('dialog', dialog => dialog.accept());
+  await toggle.click();
+  await expect(row.locator('.client-state')).toHaveText('未接入');
+  assert.equal(JSON.parse(await readFile(path, 'utf8')).providers.adroute, undefined);
+});
+
+test('built Go binary: Web update shows the release and confirms before installing', { timeout: 60000 }, async t => {
+  const f = await goBrowserFixture(t), { page } = f;
+  let install;
+  await page.route('**/api/update', route => route.fulfill({ json: install
+    ? { current: '0.1.2', latest: '0.1.3', phase: 'rolled_back', message: '新版未能启动，旧版已恢复。' }
+    : { current: '0.1.2', phase: 'idle' } }));
+  await page.route('**/api/update/check', route => route.fulfill({ json: { current: '0.1.2', latest: '0.1.3', phase: 'available' } }));
+  await page.route('**/api/update/install', route => {
+    install = route.request().postDataJSON();
+    return route.fulfill({ status: 202, json: { current: '0.1.2', latest: '0.1.3', phase: 'downloading' } });
+  });
+  await f.login();
+  await page.locator('#update-open').click();
+  await expect(page.locator('#update-message')).toContainText('可更新到 v0.1.3');
+  assert.equal(install, undefined);
+  await page.getByRole('button', { name: '更新到 v0.1.3' }).click();
+  await expect(page.locator('#update-message')).toHaveText('新版未能启动，旧版已恢复。');
+  assert.deepEqual(install, { version: '0.1.3' });
 });

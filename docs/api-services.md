@@ -1,6 +1,6 @@
 # 模型组、模型条目与管理 API
 
-状态：当前配置 version 6，服务版本 0.1.1（首个公开发布版本为 0.1.0）。旧“供应商 → Key → 模型”结构、独立 Key 管理、路由别名与订阅模型来源均已移除，没有兼容层。
+状态：当前配置 version 6，服务版本 0.1.2（首个公开发布版本为 0.1.0）。旧“供应商 → Key → 模型”结构、独立 Key 管理、路由别名与订阅模型来源均已移除，没有兼容层。
 
 ## 数据结构
 
@@ -93,6 +93,9 @@ adroute/agg/<聚合名称>
 |---|---|---|
 | `GET /api/state` | — | 管理状态 |
 | `GET /api/setup` | — | 本地代理地址、代理密钥、Codex 配置预览 |
+| `GET /api/update` | — | 本机更新状态；仅在运行的 CLI 提供 `capabilities.webUpdate` 时可用 |
+| `POST /api/update/check` | 空体 | 检查 GitHub 正式版，不下载二进制、不安装 |
+| `POST /api/update/install` | `{version}` | 安装刚检查到的正式版（不含 `v`）；接受后返回 202，通过更新状态接口查看下载、重启与回退结果 |
 | `GET /api/clients` | — | 支持客户端的接入状态：`id`、`name`、`enabled`、`available`、`stale`、`configPath`、`detail` |
 | `POST /api/clients/{codex,opencode}/enabled` | `{enabled: bool}` | 打开即接入、关闭即恢复/清空；返回最新客户端列表 |
 | `POST /api/clients/{codex,opencode}/refresh` | `{}` | 用当前模型目录重写该客户端的 AdRoute 部分 |
@@ -127,7 +130,7 @@ adroute/agg/<聚合名称>
 | `POST /api/compatibility/diagnosis` | `{modelId,raw?,consent?}` | 采集下一次匹配请求 |
 | `POST /api/compatibility/prompt` | `{modelId?,includeDiagnosis?,diagnosisId?}` | 生成排查 Prompt |
 | `POST /api/compatibility/replay` | `{ref,events}` | 本地回放 |
-| `POST /api/opencode/sync` | `{configPath?}` | 显式同步 OpenCode，见 [同步说明](opencode-sync.md) |
+| `POST /api/opencode/sync` | `{configPath?}` | 只给手动配置的服务商同步模型；一键接入用 `/api/clients/opencode/enabled`，自动管理的服务商用 `/api/clients/opencode/refresh`，见 [接入说明](opencode-sync.md) |
 
 模型和聚合的创建/编辑均接受可选严格布尔字段 `exposureDisabled`。`POST /api/models` 要求必要连接字段；`PUT /api/models/:id` 省略 `apiKey` 或传空串表示保留已保存的密钥，省略 `disabled`、`exposureDisabled` 分别保持当前停用、对外开放状态（因此陈旧草稿不会重新开放条目）。`/api/state` 返回这两个字段，`open` 为未停用且对外开放；`capabilities.modelExposure` 表示支持独立对外开放接口，`capabilities.exposureBulk` 表示支持整页批量开关（`/api/exposure/models`、`/api/exposure/aggregates`）。两个批量接口各自只碰自己那一类条目，在 Store 锁内一次提交：要么全部改完，要么一个都不改，只增加一个 revision，也只重发一次客户端目录。已停用的条目在两个方向上都跳过——它们本来就不可达，静默预置「对外关闭」会在日后恢复启用时表现为一个无从解释的关闭状态。目标状态与现状一致时不写盘、不递增 revision。
 
@@ -145,7 +148,7 @@ adroute/agg/<聚合名称>
 
 ```json
 {
-  "version": "0.1.1",
+  "version": "0.1.2",
   "revision": 12,
   "configVersion": 6,
   "url": "http://127.0.0.1:3001",

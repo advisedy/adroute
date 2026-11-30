@@ -11,8 +11,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -42,6 +42,7 @@ type OpenCodeSyncResult struct {
 
 type jsoncNode struct {
 	start, end int
+	keyStart   int
 	value      any
 	props      map[string]*jsoncNode
 	order      []string
@@ -125,6 +126,7 @@ func (p *jsoncParser) value(depth int) (*jsoncNode, error) {
 			if p.i >= len(p.s) || p.s[p.i] != '"' {
 				return nil, jsoncInvalid()
 			}
+			keyStart := p.i
 			key, e := p.stringValue()
 			if e != nil {
 				return nil, e
@@ -143,6 +145,7 @@ func (p *jsoncParser) value(depth int) (*jsoncNode, error) {
 			if e != nil {
 				return nil, e
 			}
+			child.keyStart = keyStart
 			n.props[key] = child
 			n.order = append(n.order, key)
 			n.value.(map[string]any)[key] = child.value
@@ -337,16 +340,15 @@ func renderModelValue(models map[string]any, eol, indent string) string {
 	raw, _ := json.MarshalIndent(models, "", "  ")
 	return strings.ReplaceAll(string(raw), "\n", eol+indent)
 }
-func updateOpenCode(source string, models map[string]any) (string, error) {
-	root, e := parseJSONC([]byte(source))
-	if e != nil {
-		return "", e
+func openCodeProvider(root *jsoncNode) *jsoncNode {
+	if providers := root.props["providers"]; providers != nil {
+		return providers.props["adroute"]
 	}
-	providers := root.props["providers"]
-	provider := (*jsoncNode)(nil)
-	if providers != nil && providers.props != nil {
-		provider = providers.props["adroute"]
-	}
+	return nil
+}
+
+func updateOpenCode(root *jsoncNode, source string, models map[string]any) (string, error) {
+	provider := openCodeProvider(root)
 	config := map[string]any(nil)
 	if provider != nil && provider.props != nil {
 		config, _ = provider.value.(map[string]any)
@@ -382,7 +384,7 @@ func updateOpenCode(source string, models map[string]any) (string, error) {
 			return "", appError("Configure providers.adroute.models as an object before synchronization", 409, "OPENCODE_PROVIDER_INCOMPATIBLE")
 		}
 	}
-	if existing := provider.props["models"]; existing != nil && reflect.DeepEqual(existing.value, models) {
+	if existing := provider.props["models"]; existing != nil && sameJSON(existing.value, models) {
 		return source, nil
 	}
 	eol := "\n"
@@ -429,6 +431,10 @@ func validSyncPath(p string) bool {
 	return true
 }
 func locateOpenCode(o OpenCodeSyncOptions) (string, error) {
+	return locateOpenCodeTarget(o, false)
+}
+
+func locateOpenCodeTarget(o OpenCodeSyncOptions, allowNew bool) (string, error) {
 	if o.ConfigPath != "" {
 		if !validSyncPath(o.ConfigPath) {
 			return "", appError("configPath must be absolute without dot segments", 409, "OPENCODE_CONFIG_PATH")
@@ -446,8 +452,8 @@ func locateOpenCode(o OpenCodeSyncOptions) (string, error) {
 	}
 	dir := env["XDG_CONFIG_HOME"]
 	userHome := env["HOME"]
-	if userHome == "" {
-		userHome = env["USERPROFILE"]
+	if profile := env["USERPROFILE"]; userHome == "" || (runtime.GOOS == "windows" && profile != "") {
+		userHome = profile
 	}
 	if dir == "" && filepath.IsAbs(userHome) {
 		dir = filepath.Join(userHome, ".config")
@@ -463,13 +469,23 @@ func locateOpenCode(o OpenCodeSyncOptions) (string, error) {
 		return "", appError("Cannot safely inspect OpenCode config candidates", 409, "OPENCODE_CONFIG_UNSAFE")
 	}
 	if ea == nil && eb == nil {
-		return preferredOpenCodeConfig([]string{a, b})
+		if _, err := parentSnapshot(b); err != nil {
+			return "", err
+		}
+		path, err := preferredOpenCodeConfig([]string{a, b}, allowNew)
+		if allowNew && openCodeErrorIs(err, "OPENCODE_CONFIG_AMBIGUOUS") {
+			return b, nil
+		}
+		return path, err
 	}
 	if ea == nil {
 		return a, nil
 	}
 	if eb == nil {
 		return b, nil
+	}
+	if allowNew {
+		return a, nil
 	}
 	return "", appError("No existing OpenCode config", 409, "OPENCODE_CONFIG_MISSING")
 }
@@ -480,22 +496,21 @@ func locateOpenCode(o OpenCodeSyncOptions) (string, error) {
 // to the file that already owns providers.adroute keeps the models where the
 // user's editor and OpenCode both look; only when both files declare it does
 // the .jsonc file win, because that is the copy OpenCode actually applies.
-func preferredOpenCodeConfig(candidates []string) (string, error) {
+func preferredOpenCodeConfig(candidates []string, rejectLegacy bool) (string, error) {
 	owners := []string{}
 	for _, path := range candidates {
 		raw, err := readSyncFile(path)
 		if err != nil {
-			var appErr *AppError
-			if asAppError(err, &appErr) && (appErr.Code == "OPENCODE_CONFIG_UNSAFE" || appErr.Code == "OPENCODE_CONFIG_MISSING") {
-				return "", err
-			}
-			continue
+			return "", err
 		}
 		root, err := parseJSONC(raw.bytes)
 		if err != nil {
 			return "", err
 		}
-		if providers := root.props["providers"]; providers != nil && providers.props != nil && providers.props["adroute"] != nil {
+		if rejectLegacy && hasLegacyOpenCodeProvider(root) {
+			return "", openCodeConflict()
+		}
+		if openCodeProvider(root) != nil {
 			owners = append(owners, path)
 		}
 	}
@@ -666,6 +681,25 @@ func syncOpenCodeWithHook(o OpenCodeSyncOptions, beforeFinalCheck func()) (OpenC
 	if e != nil {
 		return OpenCodeSyncResult{}, e
 	}
+	result, e := editOpenCodeConfig(path, false, func(source string) (string, error) {
+		root, err := parseJSONC([]byte(source))
+		if err != nil {
+			return "", err
+		}
+		if managedOpenCodeReference(openCodeProvider(root)) {
+			return "", appError("此接入由 AdRoute 管理，请在客户端接入页使用刷新。", 409, "OPENCODE_PROVIDER_CONFLICT")
+		}
+		return updateOpenCode(root, source, mapping)
+	}, beforeFinalCheck)
+	if e == nil {
+		result.ModelCount = count
+	}
+	return result, e
+}
+
+// editOpenCodeConfig is shared by the managed switch and the model-only API.
+// allowNew uses an in-memory empty document until a new config is published.
+func editOpenCodeConfig(path string, allowNew bool, edit func(string) (string, error), beforeFinalCheck func()) (OpenCodeSyncResult, error) {
 	parents, e := parentSnapshot(path)
 	if e != nil {
 		return OpenCodeSyncResult{}, e
@@ -698,29 +732,37 @@ func syncOpenCodeWithHook(o OpenCodeSyncOptions, beforeFinalCheck func()) (OpenC
 		return OpenCodeSyncResult{}, e
 	}
 	before, e := readSyncFile(path)
-	if e != nil {
-		return OpenCodeSyncResult{}, e
+	existed := e == nil
+	source := string(before.bytes)
+	if !existed {
+		if !allowNew || !openCodeErrorIs(e, "OPENCODE_CONFIG_MISSING") {
+			return OpenCodeSyncResult{}, e
+		}
+		source = "{}\n"
 	}
-	next, e := updateOpenCode(string(before.bytes), mapping)
+	next, e := edit(source)
 	if e != nil {
 		return OpenCodeSyncResult{}, e
 	}
 	if len(next) > openCodeLimit {
 		return OpenCodeSyncResult{}, jsoncInvalid()
 	}
-	result := OpenCodeSyncResult{ConfigPath: path, ModelCount: count, RestartRequired: true}
-	if bytes.Equal(before.bytes, []byte(next)) {
+	result := OpenCodeSyncResult{ConfigPath: path, RestartRequired: true}
+	if next == source {
 		return result, nil
 	}
 	if e = checkParents(parents); e != nil {
 		return OpenCodeSyncResult{}, e
 	}
-	backup := path + ".adroute-before-" + randomSyncID() + ".bak"
-	if e = createSyncFile(backup, before.bytes); e != nil {
-		return OpenCodeSyncResult{}, appError("Cannot create durable private OpenCode backup", 409, "OPENCODE_CONFIG_WRITE_FAILED")
-	}
-	if e = syncParentDir(path); e != nil {
-		return OpenCodeSyncResult{}, appError("Cannot durably save OpenCode backup", 409, "OPENCODE_CONFIG_WRITE_FAILED")
+	if existed {
+		backup := path + ".adroute-before-" + randomSyncID() + ".bak"
+		if e = createSyncFile(backup, before.bytes); e != nil {
+			return OpenCodeSyncResult{}, appError("Cannot create durable private OpenCode backup", 409, "OPENCODE_CONFIG_WRITE_FAILED")
+		}
+		if e = syncParentDir(path); e != nil {
+			return OpenCodeSyncResult{}, appError("Cannot durably save OpenCode backup", 409, "OPENCODE_CONFIG_WRITE_FAILED")
+		}
+		result.BackupPath = backup
 	}
 	temp = path + ".adroute-" + randomSyncID() + ".tmp"
 	if e = createSyncFile(temp, []byte(next)); e != nil {
@@ -754,17 +796,24 @@ func syncOpenCodeWithHook(o OpenCodeSyncOptions, beforeFinalCheck func()) (OpenC
 		return OpenCodeSyncResult{}, e
 	}
 	current, e := readSyncFile(path)
-	if e != nil || !sameSyncFile(before, current) {
+	if (existed && (e != nil || !sameSyncFile(before, current))) || (!existed && !openCodeErrorIs(e, "OPENCODE_CONFIG_MISSING")) {
 		return OpenCodeSyncResult{}, appError("OpenCode config changed during sync; refusing to overwrite", 409, "OPENCODE_CONFIG_CHANGED")
 	}
-	if e = os.Rename(temp, path); e != nil {
-		return OpenCodeSyncResult{}, appError("Cannot atomically replace OpenCode config; original backup retained", 409, "OPENCODE_CONFIG_WRITE_FAILED")
+	if existed {
+		e = os.Rename(temp, path)
+	} else {
+		e = platform.PublishNewFile(temp, path)
+	}
+	if e != nil {
+		if os.IsExist(e) {
+			return OpenCodeSyncResult{}, appError("OpenCode config appeared during sync; refusing to overwrite", 409, "OPENCODE_CONFIG_CHANGED")
+		}
+		return OpenCodeSyncResult{}, appError("Cannot publish OpenCode config; any original backup is retained", 409, "OPENCODE_CONFIG_WRITE_FAILED")
 	}
 	temp = ""
 	if e = syncParentDir(path); e != nil {
 		return OpenCodeSyncResult{}, appError("OpenCode config was replaced but directory durability is uncertain", 409, "OPENCODE_CONFIG_WRITE_FAILED")
 	}
 	result.Changed = true
-	result.BackupPath = backup
 	return result, nil
 }
